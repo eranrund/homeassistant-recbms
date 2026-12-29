@@ -57,6 +57,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
     except Exception as e:
         _LOGGER.exception("identify failed")
         raise CannotConnect(str(e))
+    finally:
+        await bms.close()
     
     _LOGGER.info(f"ident: {ident}")
     return {"title": ident}

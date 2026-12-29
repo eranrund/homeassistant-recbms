@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import crcmod 
-import serial_asyncio
 import struct
 
 LOG = logging.getLogger(__name__)
@@ -17,20 +16,22 @@ class BmsProtocol(asyncio.Protocol):
     def __init__(self):
         self.transport = None
         self.recv_buf = bytes()
-        
+        self.closed = asyncio.Event()
+
     def connection_made(self, transport):
         self.transport = transport
-        LOG.error('port opened', transport)
+        LOG.info('port opened: %r', transport)
         #transport.serial.rts = False  # You can manipulate Serial object via transport
         #transport.write(b'Hello, World!\n')  # Write serial data via transport
 
     def data_received(self, data):
-        LOG.debug('data received', repr(data))
+        LOG.debug('data received: %r', data)
         self.recv_buf += data
 
     def connection_lost(self, exc):
-        LOG.error('port closed')
-        self.transport.loop.stop()
+        if exc is not None:
+            LOG.error('port closed: %r', exc)
+        self.closed.set()
 
     def pause_writing(self):
         print('pause writing')
@@ -60,7 +61,10 @@ class BmsProtocol(asyncio.Protocol):
         while True:
             try:
                 return await self.cmd(text, timeout)
-            except:
+            except Exception:
+                if self.closed.is_set():
+                    raise
+
                 LOG.exception(f"Error performing command {text}")
 
                 tries -= 1
