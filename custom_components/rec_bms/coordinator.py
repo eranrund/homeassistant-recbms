@@ -22,7 +22,7 @@ class RECBMSError(Exception):
 
 
 from .bms2 import BmsProtocol
-import serial_asyncio
+import serialx
 
 
 class RECBMSDataUpdateCoordinator(DataUpdateCoordinator[BmsProtocol]):
@@ -45,21 +45,16 @@ class RECBMSDataUpdateCoordinator(DataUpdateCoordinator[BmsProtocol]):
 
     @callback
     def _start(self):
-        async def task():
-            transport, protocol = await serial_asyncio.create_serial_connection(asyncio.get_event_loop(), BmsProtocol, '/dev/ttyUSB0', baudrate=56000)
-            while protocol.transport is None:
-                _LOGGER.error("Waiting for transport...")
-                await asyncio.sleep(1)
-
-            while True:
-                _LOGGER.error("coordinator task BMS start ----")
+        async def poll(protocol):
+            while not protocol.closed.is_set():
+                _LOGGER.debug("coordinator task BMS start ----")
 
                 data = {}
 
                 for i in range(3):
                     try:
                         data["cell_voltages"] = await protocol.cell_voltages()
-                    except:
+                    except Exception:
                         _LOGGER.exception("cell_voltages failed")
                         await asyncio.sleep(1)
                     else:
@@ -68,7 +63,7 @@ class RECBMSDataUpdateCoordinator(DataUpdateCoordinator[BmsProtocol]):
                 for i in range(3):
                     try:
                         data["cell_impedances"] = await protocol.cell_impedances()
-                    except:
+                    except Exception:
                         _LOGGER.exception("cell_impedances failed")
                         await asyncio.sleep(1)
                     else:
@@ -84,7 +79,7 @@ class RECBMSDataUpdateCoordinator(DataUpdateCoordinator[BmsProtocol]):
                         data["pack_v"] = round(pack_v, 3)
                         data["soc"] = round(soc, 3) * 100.0
                         data["soh"] = round(soh, 3) * 100.0
-                    except:
+                    except Exception:
                         _LOGGER.exception("lcd1 failed")
                         await asyncio.sleep(1)
                     else:
@@ -96,7 +91,27 @@ class RECBMSDataUpdateCoordinator(DataUpdateCoordinator[BmsProtocol]):
 
                 await asyncio.sleep(10)
 
-        async def close(self):
+        async def task():
+            while True:
+                transport = None
+                try:
+                    transport, protocol = await serialx.create_serial_connection(asyncio.get_running_loop(), BmsProtocol, '/dev/ttyUSB0', baudrate=56000)
+                    await poll(protocol)
+                except Exception as err:
+                    _LOGGER.error("BMS connection failed: %r", err)
+                finally:
+                    # serialx locks the port, so release it before reconnecting
+                    # or reloading the integration
+                    if transport is not None:
+                        transport.abort()
+                        await transport.wait_closed()
+
+                _LOGGER.warning("BMS disconnected, reconnecting in 10 seconds")
+                if self.data:
+                    self.async_set_updated_data({})
+                await asyncio.sleep(10)
+
+        async def close(_event):
             # TODO - this does nothing
             self.unsub = None
             self.recbms = None

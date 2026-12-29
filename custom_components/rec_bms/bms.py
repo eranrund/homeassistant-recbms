@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import crcmod 
-import serial_asyncio
+import serialx
 import struct
 
 LOG = logging.getLogger(__name__)
@@ -17,10 +17,22 @@ class Bms:
     def __init__(self, device):
         self.device = device
         self.connected = False
+        self.reader = None
+        self.writer = None
 
     async def connect(self):
-        self.reader, self.writer = await serial_asyncio.open_serial_connection(url=self.device, baudrate=56000)
+        self.reader, self.writer = await serialx.open_serial_connection(url=self.device, baudrate=56000)
         self.connected = True
+
+    async def close(self):
+        writer = self.writer
+        self.connected = False
+        self.reader = None
+        self.writer = None
+        if writer is not None:
+            # serialx locks the port, so it can't be reopened until it is closed
+            writer.transport.abort()
+            await writer.transport.wait_closed()
 
     def decode(buf):
         msgs = []
@@ -94,10 +106,8 @@ class Bms:
         while True:
             try:
                 return await asyncio.wait_for(self.cmd(text, timeout), 1)
-            except:
-                self.connected = False
-                self.reader = None
-                self.writer = None
+            except Exception:
+                await self.close()
 
                 tries -= 1
                 LOG.exception(f"Error performing command {text} (tries left #{tries})")
